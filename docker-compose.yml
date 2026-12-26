@@ -1,0 +1,116 @@
+services:
+  # ============================================================================
+  # MySQL Database (Internal only — persisted via named volume)
+  # ============================================================================
+  mysql:
+    image: mysql:8.0
+    container_name: clouddeploy-mysql
+    restart: unless-stopped
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-clouddeploy}
+      MYSQL_USER: ${DB_USERNAME:-clouddeploy}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env (copy .env.example to .env)}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set in .env (copy .env.example to .env)}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - clouddeploy-net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u $$MYSQL_USER -p$$MYSQL_PASSWORD || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ============================================================================
+  # Spring Boot Backend (Internal only — proxied via Frontend Nginx)
+  # ============================================================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: clouddeploy-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # Database
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-clouddeploy}
+      DB_USERNAME: ${DB_USERNAME:-clouddeploy}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env (copy .env.example to .env)}
+      DB_DIALECT: org.hibernate.dialect.MySQLDialect
+
+      # Authentication (JWT)
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env (at least 32 characters)}
+      JWT_EXPIRATION: ${JWT_EXPIRATION:-86400000}
+
+      # CORS
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000}
+
+      # Persistent Local File Storage (replaces AWS S3)
+      STORAGE_LOCAL_DIR: /app/uploads
+      STORAGE_TOKEN_EXPIRATION_MINUTES: ${STORAGE_TOKEN_EXPIRATION_MINUTES:-15}
+
+      # Google Gemini Free Tier API (optional — backend only, never exposed to frontend)
+      # Non-AI features work offline even when GEMINI_API_KEY is blank.
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_BASE_URL: ${GEMINI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}
+      GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-30}
+    volumes:
+      - uploads_data:/app/uploads
+    networks:
+      - clouddeploy-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/health | grep -q 'UP' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  # ============================================================================
+  # React Frontend & Nginx Reverse Proxy
+  # ============================================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    container_name: clouddeploy-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-3000}:8080"
+    networks:
+      - clouddeploy-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+# ==============================================================================
+# Isolated Internal Network
+# ==============================================================================
+networks:
+  clouddeploy-net:
+    driver: bridge
+
+# ==============================================================================
+# Persistent Named Volumes (MySQL data + uploaded files/resumes)
+# ==============================================================================
+volumes:
+  mysql_data:
+    driver: local
+  uploads_data:
+    driver: local

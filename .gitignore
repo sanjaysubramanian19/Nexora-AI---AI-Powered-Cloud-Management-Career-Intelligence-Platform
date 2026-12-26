@@ -1,0 +1,41 @@
+.env
+.env.local
+node_modules/
+target/
+build/
+dist/
+data/
+uploads/
+*.pem
+*.key
+.DS_Store
+.idea/
+.vscode/
+*.class
+*.log
+*.zip
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.docker.example
+
+# Dependencies
+node_modules/
+venv/
+.venv/
+
+# Build outputs
+dist/
+build/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
+
+# Logs
+*.log
